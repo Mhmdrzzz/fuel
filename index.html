@@ -371,68 +371,86 @@ function persistLocal(coll){lsSet('fuel1_'+coll,state[coll])}
 function loadLocal(){COLL.forEach(function(c){var v=lsGet('fuel1_'+c);if(v&&typeof v==='object')state[c]=v});
   var s=state.settings;state.settings=Object.assign({},DEFAULTS,s&&s.targets?s.targets:{});
 }
-var pendingDel=lsGet('fuel1_pendingdel')||[];
-function setSync(s){s=(s==='connecting'?'local':s);state.sync=s;var el=$('#syncStatus');
+var outbox=lsGet('fuel1_outbox')||[];
+function saveOutbox(){lsSet('fuel1_outbox',outbox)}
+function setSync(s){state.sync=s;var el=$('#syncStatus');
   el.className='status'+(s==='cloud'?' ok':s==='error'||s==='local'?' warn':'');
-  el.textContent=s==='cloud'?'Synced':s==='local'?'On this phone':s==='error'?'Sync error':'Connecting'}
+  el.textContent=s==='cloud'?'Synced':s==='local'?'On this phone':s==='error'?'Sync error':'Syncing'}
+function monthOf(coll,id,obj){var d=coll==='entries'?(obj&&obj.date):coll==='days'?id:'';return String(d||'').slice(0,7)}
+var flushT=null,flushing=false;
+function scheduleFlush(){clearTimeout(flushT);flushT=setTimeout(flush,900)}
+function enqueue(coll,id,obj,isDel,month){
+  outbox=outbox.filter(function(o){return !(o.coll===coll&&o.id===id)});
+  var op={coll:coll,id:id};if(month)op.month=month;
+  if(isDel)op.del=true;else op.doc=JSON.parse(JSON.stringify(obj));
+  outbox.push(op);saveOutbox();scheduleFlush();
+}
+function remote(path,body){
+  var c=cfg();if(!c.url||!c.code)return Promise.reject(new Error('nocfg'));
+  return fetch(c.url.replace(/\/+$/,'')+path,{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':c.code},body:JSON.stringify(body)}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.json()});
+}
+async function flush(){
+  var c=cfg();if(!c.url||!c.code){setSync('local');return true}
+  if(flushing)return false;if(!outbox.length)return true;
+  flushing=true;var ok=true;
+  try{
+    while(outbox.length){
+      var batch=outbox.slice(0,150);
+      await remote('/sync/push',{ops:batch});
+      outbox=outbox.filter(function(o){return batch.indexOf(o)<0});saveOutbox();
+    }
+    setSync('cloud');
+  }catch(e){ok=false;setSync('error')}
+  flushing=false;return ok;
+}
 function put(coll,id,obj){
   obj.id=id;obj.updated=Date.now();
   if(coll==='settings'){state.settings=Object.assign({},DEFAULTS,obj);lsSet('fuel1_settings',{targets:obj})}
   else{state[coll][id]=obj;persistLocal(coll)}
-  remoteSet(coll,id,obj);
+  enqueue(coll,id,obj,false,monthOf(coll,id,obj));
 }
 function del(coll,id){
+  var o=state[coll][id],m=monthOf(coll,id,o);
   delete state[coll][id];persistLocal(coll);
-  if(store.db){Promise.resolve(store.db.doc(coll+'/'+id).delete()).catch(function(){setSync('error')})}
-  else{pendingDel.push(coll+'/'+id);lsSet('fuel1_pendingdel',pendingDel)}
-}
-function remoteSet(coll,id,obj){
-  if(!store.db)return;
-  var plain=JSON.parse(JSON.stringify(obj));
-  Promise.resolve(store.db.doc(coll+'/'+id).set(plain)).then(function(){setSync('cloud')},function(){setSync('error')});
-}
-async function remoteList(coll,sinceDate){
-  var col=store.db.collection(coll),snap;
-  try{snap=sinceDate?await col.where('date','>=',sinceDate).get():await col.get()}
-  catch(e){snap=await col.get()}
-  var out={};snap.docs.forEach(function(d){var v=d.data();if(v)out[d.id]=JSON.parse(JSON.stringify(v))});
-  return out;
+  var tomb={id:id,deleted:true,updated:Date.now()};if(o&&o.date)tomb.date=o.date;
+  enqueue(coll,id,tomb,false,m);
 }
 async function syncWithCloud(){
-  var since=addDays(ds(new Date()),-60),changed=false;
+  var changed=false;
   try{
-    for(var i=0;i<pendingDel.length;i++){await store.db.doc(pendingDel[i]).delete()}
-    pendingDel=[];lsSet('fuel1_pendingdel',pendingDel);
-    for(var c=0;c<COLL.length;c++){
-      var coll=COLL[c];
-      var remote=await remoteList(coll,(coll==='entries'||coll==='days')?since:null);
+    if(!(await flush())){return}
+    var t=new Date(),ms=[],i;
+    for(i=0;i<3;i++){var d=new Date(t.getFullYear(),t.getMonth()-i,1);ms.push(d.getFullYear()+'-'+pad(d.getMonth()+1))}
+    var res=await remote('/sync/pull',{months:ms}),docs=res.docs||{},pushAll=!lsGet('fuel1_pushedall');
+    COLL.forEach(function(coll){
+      var rem=docs[coll]||{};
       if(coll==='settings'){
-        var r=remote.targets,l=lsGet('fuel1_settings');l=l&&l.targets;
-        if(r&&(!l||(r.updated||0)>=(l.updated||0))){state.settings=Object.assign({},DEFAULTS,r);lsSet('fuel1_settings',{targets:r});changed=true}
-        else if(l&&(!r||(l.updated||0)>(r.updated||0))){remoteSet('settings','targets',l)}
-        continue;
+        var r=rem.targets,l=lsGet('fuel1_settings');l=l&&l.targets;
+        if(r&&(!l||(r.updated||0)>(l.updated||0))){state.settings=Object.assign({},DEFAULTS,r);lsSet('fuel1_settings',{targets:r});changed=true}
+        else if(l&&(!r||(l.updated||0)>(r.updated||0)))enqueue('settings','targets',l,false);
+        return;
       }
       var local=state[coll];
-      Object.keys(remote).forEach(function(id){
-        if(!local[id]||(remote[id].updated||0)>(local[id].updated||0)){local[id]=remote[id];changed=true}
+      Object.keys(rem).forEach(function(id){
+        var r=rem[id],l=local[id];
+        if(r.deleted){if(l&&(r.updated||0)>=(l.updated||0)){delete local[id];changed=true}return}
+        if(!l||(r.updated||0)>(l.updated||0)){local[id]=r;changed=true}
       });
       Object.keys(local).forEach(function(id){
-        if(!remote[id]||(local[id].updated||0)>(remote[id].updated||0)){
-          if(coll!=='entries'&&coll!=='days'||local[id].date>=since||!local[id].date)remoteSet(coll,id,local[id]);
-        }
+        var lm=monthOf(coll,id,local[id]),inRange=(coll==='entries'||coll==='days')?ms.indexOf(lm)>=0:true;
+        if((inRange||pushAll)&&(!rem[id]||(local[id].updated||0)>(rem[id].updated||0)))enqueue(coll,id,local[id],false,lm);
       });
       persistLocal(coll);
-    }
-    setSync('cloud');
+    });
+    if(await flush()){lsSet('fuel1_pushedall',1);setSync('cloud')}
   }catch(e){setSync('error')}
   if(changed)renderAll();
 }
 async function initStore(){
-  var t=setTimeout(function(){if(!store.ready)setSync('local')},9000);
-  try{var cl=await getClaude();if(cl)store.db=await cl.use('db')}catch(e){store.db=null}
-  clearTimeout(t);store.ready=true;
-  if(store.db){setSync('connecting');await syncWithCloud()}else setSync('local');
+  var c=cfg();if(!c.url||!c.code){setSync('local');return}
+  setSync('connecting');await syncWithCloud();
 }
+
 function initDictation(){
   var SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;
   var mic=$('#micBtn'),ta=$('#foodText'),rec=null,base='';
@@ -801,7 +819,7 @@ function saveSettings(){
     kcal_ref_lo:v('#sRefLo',DEFAULTS.kcal_ref_lo),kcal_ref_hi:v('#sRefHi',DEFAULTS.kcal_ref_hi),count_drinks:$('#sDrinks').checked};
   if(o.calcium_max<o.calcium_min)o.calcium_max=o.calcium_min;
   lsSet('fuel1_cfg',{url:$('#sUrl').value.trim(),code:$('#sCode').value});
-  put('settings','targets',o);$('#settings').hidden=true;renderAll();toast('هدف‌ها ذخیره شد');
+  put('settings','targets',o);$('#settings').hidden=true;renderAll();toast('هدف‌ها ذخیره شد');initStore();
 }
 
 /* ---------- wiring ---------- */
@@ -844,7 +862,7 @@ function wire(){
     try{navigator.clipboard.writeText(t).then(function(){m.textContent='کپی شد.'},function(){m.textContent=t})}catch(e){m.textContent=t}
   });
 }
-var BUILD='2026-12-13.2';
+var BUILD='2026-12-13.4';
 function checkVersion(){
   fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){
     t=String(t).trim();if(!t||t===BUILD)return;
@@ -855,7 +873,7 @@ function checkVersion(){
   }).catch(function(){});
 }
 try{var ft=document.querySelector('.foot');if(ft)ft.append(' · v'+BUILD)}catch(e){}
-checkVersion();document.addEventListener('visibilitychange',function(){if(!document.hidden)checkVersion()});
+checkVersion();document.addEventListener('visibilitychange',function(){if(!document.hidden){checkVersion();initStore()}});
 loadLocal();
 if(!lsGet('fuel1_seeded')&&!Object.keys(state.supps).length){[['Creatine','5 g, Optimum Nutrition'],['Magnesium glycinate','قبل از خواب، Thorne'],['Ashwagandha','قبل از خواب، Youtheory'],['Vitamin D','2 تا 3 بار در هفته، دوز مشخص نیست'],['Omega-3','2 تا 3 بار در هفته، دوز مشخص نیست']].forEach(function(p,i){state.supps['seed'+i]={id:'seed'+i,name:p[0],note:p[1],order:i,updated:Date.now()}});persistLocal('supps');lsSet('fuel1_seeded',1)}
 wire();renderAll();setSync('connecting');
