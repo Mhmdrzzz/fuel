@@ -298,7 +298,8 @@ button{cursor:pointer}
       <label class="field wide">Calories هدف (kcal). خالی یعنی حالت کالیبراسیون<input type="number" id="sKcal" step="10" min="0"></label>
       <label class="field">Ref پایین (kcal)<input type="number" id="sRefLo" step="10" min="0"></label>
       <label class="field">Ref بالا (kcal)<input type="number" id="sRefHi" step="10" min="0"></label>
-    <label class="field wide">Worker URL<input type="url" id="sUrl" placeholder="https://fuel-proxy.xxx.workers.dev" dir="ltr"></label>
+    <label class="field wide" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" id="sDrinks" style="width:22px;height:22px;accent-color:var(--brand)"> نوشیدنی‌های بدون کالری و کم‌کالری (چای، قهوه، آب) به متر Water اضافه بشن</label>
+      <label class="field wide">Worker URL<input type="url" id="sUrl" placeholder="https://fuel-proxy.xxx.workers.dev" dir="ltr"></label>
       <label class="field wide">Access code (فقط توی همین گوشی ذخیره میشه)<input type="password" id="sCode" autocomplete="off" dir="ltr"></label>
     </div>
     <div class="warnbox">بازه کلسیم برای سنگ کلسیمی با کلسیم ادرار بالا توصیه شده و نوع سنگ تو معلوم نیست. این بازه هنوز یه عدد موقته.</div>
@@ -328,7 +329,7 @@ button{cursor:pointer}
 <script>
 (function(){
 'use strict';
-var DEFAULTS={protein:137,water:3000,sodium_max:2000,calcium_min:1000,calcium_max:1200,kcal_target:null,kcal_ref_lo:2179,kcal_ref_hi:2984,glass_ml:250};
+var DEFAULTS={protein:137,water:3000,sodium_max:2000,calcium_min:1000,calcium_max:1200,kcal_target:null,kcal_ref_lo:2179,kcal_ref_hi:2984,glass_ml:250,count_drinks:true};
 var KEYS=['kcal','protein','carbs','fat','sodium','calcium'];
 var COLL=['entries','days','foods','supps','settings'];
 var state={date:ds(new Date()),settings:Object.assign({},DEFAULTS),entries:{},days:{},foods:{},supps:{},est:null,tab:'protein',sync:'connecting',lastDeleted:null};
@@ -342,6 +343,9 @@ function pad(n){return String(n).padStart(2,'0')}
 function ds(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
 function parseDs(s){var p=s.split('-').map(Number);return new Date(p[0],p[1]-1,p[2])}
 function addDays(s,n){var p=s.split('-').map(Number);return ds(new Date(p[0],p[1]-1,p[2]+n))}
+function setT(el,s){s=String(s);if(s.indexOf('⁦')<0){el.textContent=s;return}
+  while(el.firstChild)el.removeChild(el.firstChild);
+  s.split(/(⁦[^⁩]*⁩)/).forEach(function(p){if(!p)return;if(p.charAt(0)==='⁦'){var b=document.createElement('bdi');b.setAttribute('dir','ltr');b.textContent=p.slice(1,-1);el.appendChild(b)}else el.appendChild(document.createTextNode(p))})}
 function L(s){return '\u2066'+s+'\u2069'}
 function n0(v){return Math.round(v).toLocaleString('en-US')}
 function n1(v){return (Math.round(v*10)/10).toLocaleString('en-US')}
@@ -352,7 +356,7 @@ function zero(){return {kcal:0,protein:0,carbs:0,fat:0,sodium:0,calcium:0}}
 function h(tag,props){
   var e=document.createElement(tag),i,k,v,kids=Array.prototype.slice.call(arguments,2);
   if(props){for(k in props){v=props[k];if(v==null||v===false)continue;
-    if(k==='class')e.className=v;else if(k==='text')e.textContent=v;
+    if(k==='class')e.className=v;else if(k==='text')setT(e,v);
     else if(k.slice(0,2)==='on')e.addEventListener(k.slice(2),v);
     else e.setAttribute(k,v===true?'':String(v));}}
   kids.forEach(function add(c){if(c==null||c===false)return;if(Array.isArray(c))return c.forEach(add);e.append(c.nodeType?c:document.createTextNode(String(c)))});
@@ -446,7 +450,7 @@ function initDictation(){
 /* ---------- totals ---------- */
 function dayEntries(date){return Object.keys(state.entries).map(function(k){return state.entries[k]}).filter(function(e){return e.date===date}).sort(function(a,b){return a.ts<b.ts?-1:1})}
 function sumTot(list,key){var z=zero();list.forEach(function(e){var t=e[key]||e.tot||{};KEYS.forEach(function(k){z[k]+=num(t[k])})});return z}
-function dayTotals(date){var es=dayEntries(date),t=sumTot(es,'tot'),d=state.days[date]||{};t.water=num(d.water_ml);t.lo=sumTot(es,'lo');t.hi=sumTot(es,'hi');return t}
+function dayTotals(date){var es=dayEntries(date),t=sumTot(es,'tot'),d=state.days[date]||{};t.drinks=0;if(state.settings.count_drinks!==false)es.forEach(function(e){t.drinks+=num(e.water_ml)});t.manual=num(d.water_ml);t.water=t.manual+t.drinks;t.lo=sumTot(es,'lo');t.hi=sumTot(es,'hi');return t}
 
 /* ---------- meters ---------- */
 function statusFor(key,total,S){
@@ -565,6 +569,7 @@ function renderMeals(){
         h('span',null,'kcal ',h('b',{text:n0(t.kcal)})),h('span',null,'P ',h('b',{text:n0(t.protein)+' g'})),
         h('span',null,'C ',h('b',{text:n0(t.carbs)+' g'})),h('span',null,'F ',h('b',{text:n0(t.fat)+' g'})),
         h('span',null,'Na ',h('b',{text:n0(t.sodium)+' mg'})),h('span',null,'Ca ',h('b',{text:n0(t.calcium)+' mg'})),
+        e.water_ml>0?h('span',null,'Water ',h('b',{text:n0(e.water_ml)+' ml'})):null,
         e.conf?h('span',{class:'chip',text:'confidence '+e.conf}):null)));
   });
 }
@@ -585,11 +590,12 @@ function getDay(date){return Object.assign({date:date,water_ml:0,checks:[]},stat
 function setDay(date,patch){var d=Object.assign(getDay(date),patch);put('days',date,d)}
 function renderWater(){
   var S=state.settings,d=getDay(state.date);
+  var TW=dayTotals(state.date);
   $('#waterBig').textContent='';
-  $('#waterBig').append(n0(d.water_ml),' ',h('small',{text:'ml'}));
-  $('#waterChip').textContent=S.water?Math.round(d.water_ml/S.water*100)+'%':'';
-  $('#waterHint').textContent=S.glass_ml?L('≈ '+n1(d.water_ml/S.glass_ml)+' glasses'):'';
-  $('#waterGlass').textContent=L('+'+n0(S.glass_ml)+' ml');
+  $('#waterBig').append(n0(TW.water),' ',h('small',{text:'ml'}));
+  $('#waterChip').textContent=S.water?Math.round(TW.water/S.water*100)+'%':'';
+  setT($('#waterHint'),(S.glass_ml?L('≈ '+n1(TW.water/S.glass_ml)+' glasses'):'')+(TW.drinks>0?' · نوشیدنی‌ها '+L(n0(TW.drinks)+' ml'):''));
+  setT($('#waterGlass'),L('+'+n0(S.glass_ml)+' ml'));
   var w=$('#weightInput');if(document.activeElement!==w)w.value=d.weight_kg?String(d.weight_kg):'';
 }
 function addWater(ml){var d=getDay(state.date);setDay(state.date,{water_ml:Math.max(0,num(d.water_ml)+ml)});renderAll()}
@@ -637,7 +643,7 @@ function buildPrompt(text){
   return [
     'You estimate nutrition for one meal a person describes in Persian or English. Reply with JSON only, no prose.',
     'Saved foods with exact label values exist. When the text mentions one, return {"saved_id":"<id>","servings":<number>} for it instead of estimating. Saved foods: '+JSON.stringify(saved),
-    'For every other food return {"name":"short name in the language of the text","grams":<typical eaten weight>,"grams_low":<plausible lower weight>,"grams_high":<plausible higher weight>,"per100g":{"kcal":n,"protein":n,"carbs":n,"fat":n,"sodium_mg":n,"calcium_mg":n}}.',
+    'For every other food return {"name":"short name in the language of the text","grams":<typical eaten weight>,"grams_low":<plausible lower weight>,"grams_high":<plausible higher weight>,"water_ml":<millilitres of drinkable fluid in this item if it is a drink such as water, tea, coffee or juice, else 0>,"per100g":{"kcal":n,"protein":n,"carbs":n,"fat":n,"sodium_mg":n,"calcium_mg":n}}.',
     'per100g describes the food as eaten, cooked weight when cooked. Use typical values for the food. Put the uncertainty about how much was eaten into grams_low and grams_high. If the amount is missing assume one typical serving. Include oil, butter and sauces the person mentions, and add typical cooking salt only if the text implies a restaurant or processed food.',
     'Full format: {"items":[...],"confidence":"low"|"medium"|"high","note":"one short Persian sentence stating the main assumption"}.',
     'Meal text: '+text
@@ -650,16 +656,17 @@ function cleanEstimate(raw){
     if(x.saved_id&&state.foods[x.saved_id]){items.push({name:state.foods[x.saved_id].name,saved:x.saved_id,servings:clamp(num(x.servings,1),0,20)});return}
     var g=num(x.grams,0);if(!(g>0))return;var p=x.per100g||{};
     var gl=clamp(num(x.grams_low,g),0,g),gh=Math.max(g,num(x.grams_high,g));
-    items.push({name:String(x.name||'?').slice(0,60),g0:g,gl:gl,gh:gh,per:{kcal:num(p.kcal),protein:num(p.protein),carbs:num(p.carbs),fat:num(p.fat),sodium:num(p.sodium_mg),calcium:num(p.calcium_mg)}});
+    items.push({name:String(x.name||'?').slice(0,60),g0:g,gl:gl,gh:gh,w0:clamp(num(x.water_ml),0,2000)/g,per:{kcal:num(p.kcal),protein:num(p.protein),carbs:num(p.carbs),fat:num(p.fat),sodium:num(p.sodium_mg),calcium:num(p.calcium_mg)}});
   });
   var conf=raw&&['low','medium','high'].indexOf(raw.confidence)>=0?raw.confidence:'low';
   return {items:items,confidence:conf,note:String(raw&&raw.note||'').slice(0,240),mult:1};
 }
 function estTotals(){
-  var e=state.est,m=e.mult,mid=zero(),lo=zero(),hi=zero();
+  var e=state.est,m=e.mult,mid=zero(),lo=zero(),hi=zero();mid.water=0;lo.water=0;hi.water=0;
   e.items.forEach(function(it){
     if(it.saved){var f=state.foods[it.saved];if(!f)return;KEYS.forEach(function(k){var v=num(f[k])*it.servings*m;mid[k]+=v;lo[k]+=v;hi[k]+=v});return}
     KEYS.forEach(function(k){var per=it.per[k]/100;mid[k]+=per*it.g0*m;lo[k]+=per*it.gl*m;hi[k]+=per*it.gh*m});
+    mid.water+=it.w0*it.g0*m;lo.water+=it.w0*it.gl*m;hi.water+=it.w0*it.gh*m;
   });
   return {mid:mid,lo:lo,hi:hi};
 }
@@ -711,14 +718,14 @@ function renderReview(){
 function renderReviewMeters(){
   var e=state.est;if(!e)return;
   var S=state.settings,T=dayTotals(state.date),tt=estTotals(),box=$('#rvMeters');clear(box);
-  var vals={protein:T.protein,kcal:T.kcal,water:T.water,sodium:T.sodium,calcium:T.calcium};
-  var adds={protein:tt.mid.protein,kcal:tt.mid.kcal,water:0,sodium:tt.mid.sodium,calcium:tt.mid.calcium};
-  ['protein','kcal','sodium','calcium'].forEach(function(k){
+  var vals={protein:T.protein,kcal:T.kcal,water:T.water,sodium:T.sodium,calcium:T.calcium},cd=S.count_drinks!==false;
+  var adds={protein:tt.mid.protein,kcal:tt.mid.kcal,water:cd?tt.mid.water:0,sodium:tt.mid.sodium,calcium:tt.mid.calcium};
+  ['protein','kcal','sodium','calcium'].concat(cd&&tt.mid.water>0?['water']:[]).forEach(function(k){
     var m=h('div',{class:'meter'});meterBody(k,vals[k],adds[k],S,true).forEach(function(x){if(x)m.append(x)});
     if(tt.hi[k]-tt.lo[k]>0.5)m.append(h('div',{class:'hint',style:'margin-top:6px',text:'این وعده: '+L(n0(tt.lo[k])+' to '+n0(tt.hi[k])+' '+MET[k].unit)+' بسته به مقدار غذا'}));
     box.append(m);
   });
-  var mx=maxLine(T,tt.mid,S);$('#rvMax').textContent=mx.text;
+  var mx=maxLine(T,tt.mid,S);setT($('#rvMax'),mx.text);
 }
 function maxLine(T,add,S){
   var lim=[];
@@ -732,7 +739,7 @@ function maxLine(T,add,S){
 function commitEstimate(){
   var e=state.est;if(!e)return;var tt=estTotals();
   var items=e.items.map(function(it){return it.saved?{name:it.name,servings:it.servings*e.mult}:{name:it.name,grams:Math.round(it.g0*e.mult)}});
-  put('entries',uid(),{date:state.date,ts:new Date().toISOString(),text:e.text,items:items,tot:tt.mid,lo:tt.lo,hi:tt.hi,conf:e.confidence,note:e.note,src:'estimate'});
+  put('entries',uid(),{date:state.date,ts:new Date().toISOString(),text:e.text,items:items,tot:tt.mid,lo:tt.lo,hi:tt.hi,water_ml:Math.round(tt.mid.water),conf:e.confidence,note:e.note,src:'estimate'});
   state.est=null;$('#review').hidden=true;$('#foodText').value='';
   renderAll();toast('وعده ثبت شد');
 }
@@ -783,7 +790,7 @@ function openSettings(){
   $('#sProtein').value=S.protein;$('#sWater').value=S.water;$('#sSodium').value=S.sodium_max;$('#sGlass').value=S.glass_ml;
   $('#sCaMin').value=S.calcium_min;$('#sCaMax').value=S.calcium_max;$('#sKcal').value=S.kcal_target==null?'':S.kcal_target;
   $('#sRefLo').value=S.kcal_ref_lo;$('#sRefHi').value=S.kcal_ref_hi;
-  var c=cfg();$('#sUrl').value=c.url||'';$('#sCode').value=c.code||'';
+  $('#sDrinks').checked=S.count_drinks!==false;var c=cfg();$('#sUrl').value=c.url||'';$('#sCode').value=c.code||'';
   $('#settings').hidden=false;$('#sProtein').focus();
 }
 function saveSettings(){
@@ -791,7 +798,7 @@ function saveSettings(){
   var k=$('#sKcal').value;
   var o={protein:v('#sProtein',DEFAULTS.protein),water:v('#sWater',DEFAULTS.water),sodium_max:v('#sSodium',DEFAULTS.sodium_max),glass_ml:Math.max(50,v('#sGlass',DEFAULTS.glass_ml)),
     calcium_min:v('#sCaMin',DEFAULTS.calcium_min),calcium_max:v('#sCaMax',DEFAULTS.calcium_max),kcal_target:k===''?null:Number(k),
-    kcal_ref_lo:v('#sRefLo',DEFAULTS.kcal_ref_lo),kcal_ref_hi:v('#sRefHi',DEFAULTS.kcal_ref_hi)};
+    kcal_ref_lo:v('#sRefLo',DEFAULTS.kcal_ref_lo),kcal_ref_hi:v('#sRefHi',DEFAULTS.kcal_ref_hi),count_drinks:$('#sDrinks').checked};
   if(o.calcium_max<o.calcium_min)o.calcium_max=o.calcium_min;
   lsSet('fuel1_cfg',{url:$('#sUrl').value.trim(),code:$('#sCode').value});
   put('settings','targets',o);$('#settings').hidden=true;renderAll();toast('هدف‌ها ذخیره شد');
@@ -837,6 +844,18 @@ function wire(){
     try{navigator.clipboard.writeText(t).then(function(){m.textContent='کپی شد.'},function(){m.textContent=t})}catch(e){m.textContent=t}
   });
 }
+var BUILD='2026-12-13.2';
+function checkVersion(){
+  fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){
+    t=String(t).trim();if(!t||t===BUILD)return;
+    var tried='';try{tried=sessionStorage.getItem('fuel_tried')||''}catch(e){}
+    if(tried===t)return;
+    try{sessionStorage.setItem('fuel_tried',t)}catch(e){}
+    location.replace(location.pathname+'?v='+encodeURIComponent(t));
+  }).catch(function(){});
+}
+try{var ft=document.querySelector('.foot');if(ft)ft.append(' · v'+BUILD)}catch(e){}
+checkVersion();document.addEventListener('visibilitychange',function(){if(!document.hidden)checkVersion()});
 loadLocal();
 if(!lsGet('fuel1_seeded')&&!Object.keys(state.supps).length){[['Creatine','5 g, Optimum Nutrition'],['Magnesium glycinate','قبل از خواب، Thorne'],['Ashwagandha','قبل از خواب، Youtheory'],['Vitamin D','2 تا 3 بار در هفته، دوز مشخص نیست'],['Omega-3','2 تا 3 بار در هفته، دوز مشخص نیست']].forEach(function(p,i){state.supps['seed'+i]={id:'seed'+i,name:p[0],note:p[1],order:i,updated:Date.now()}});persistLocal('supps');lsSet('fuel1_seeded',1)}
 wire();renderAll();setSync('connecting');
