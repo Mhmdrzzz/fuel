@@ -375,7 +375,7 @@ var outbox=lsGet('fuel1_outbox')||[];
 function saveOutbox(){lsSet('fuel1_outbox',outbox)}
 function setSync(s){state.sync=s;var el=$('#syncStatus');
   el.className='status'+(s==='cloud'?' ok':s==='error'||s==='local'?' warn':'');
-  el.textContent=s==='cloud'?'Synced':s==='local'?'On this phone':s==='error'?'Sync error':'Syncing'}
+  el.textContent=s==='cloud'?'Synced':s==='local'?'On this phone':s==='error'?'Sync error'+(state.syncErr?' · '+state.syncErr:''):'Syncing'}
 function monthOf(coll,id,obj){var d=coll==='entries'?(obj&&obj.date):coll==='days'?id:'';return String(d||'').slice(0,7)}
 var flushT=null,flushing=false;
 function scheduleFlush(){clearTimeout(flushT);flushT=setTimeout(flush,900)}
@@ -399,8 +399,8 @@ async function flush(){
       await remote('/sync/push',{ops:batch});
       outbox=outbox.filter(function(o){return batch.indexOf(o)<0});saveOutbox();
     }
-    setSync('cloud');
-  }catch(e){ok=false;setSync('error')}
+    state.syncErr='';setSync('cloud');
+  }catch(e){ok=false;state.syncErr=String(e&&e.message||e).slice(0,40);setSync('error')}
   flushing=false;return ok;
 }
 function put(coll,id,obj){
@@ -442,8 +442,8 @@ async function syncWithCloud(){
       });
       persistLocal(coll);
     });
-    if(await flush()){lsSet('fuel1_pushedall',1);setSync('cloud')}
-  }catch(e){setSync('error')}
+    if(await flush()){lsSet('fuel1_pushedall',1);state.syncErr='';setSync('cloud')}
+  }catch(e){state.syncErr=String(e&&e.message||e).slice(0,40);setSync('error')}
   if(changed)renderAll();
 }
 async function initStore(){
@@ -631,7 +631,9 @@ function renderSupps(){
       h('input',{type:'checkbox',id:id,checked:on?true:null,onchange:function(ev){
         var cur=getDay(state.date).checks.slice(),i=cur.indexOf(s.id);
         if(ev.target.checked&&i<0)cur.push(s.id);if(!ev.target.checked&&i>=0)cur.splice(i,1);
-        setDay(state.date,{checks:cur});renderSupps()}}),
+        setDay(state.date,{checks:cur});
+        var dn=getDay(state.date),all=Object.keys(state.supps).filter(function(k){return dn.checks.indexOf(k)>=0}).length;
+        $('#suppCount').textContent=all+'/'+Object.keys(state.supps).length}}),
       h('label',{class:'nm',for:id},s.name,s.note?h('small',{text:s.note}):null),
       h('button',{class:'icon-btn',title:'حذف','aria-label':'حذف '+s.name,onclick:function(){del('supps',s.id);renderSupps()}},'×')));
   });
@@ -862,7 +864,7 @@ function wire(){
     try{navigator.clipboard.writeText(t).then(function(){m.textContent='کپی شد.'},function(){m.textContent=t})}catch(e){m.textContent=t}
   });
 }
-var BUILD='2026-12-13.4';
+var BUILD='2026-12-14.1';
 function checkVersion(){
   fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){
     t=String(t).trim();if(!t||t===BUILD)return;
@@ -873,7 +875,9 @@ function checkVersion(){
   }).catch(function(){});
 }
 try{var ft=document.querySelector('.foot');if(ft)ft.append(' · v'+BUILD)}catch(e){}
-checkVersion();document.addEventListener('visibilitychange',function(){if(!document.hidden){checkVersion();initStore()}});
+var lastToday=ds(new Date());
+function rollDay(){var t=ds(new Date());if(t!==lastToday){if(state.date===lastToday)state.date=t;lastToday=t;try{renderAll()}catch(e){}}}
+checkVersion();document.addEventListener('visibilitychange',function(){if(!document.hidden){rollDay();checkVersion();initStore()}});
 loadLocal();
 if(!lsGet('fuel1_seeded')&&!Object.keys(state.supps).length){[['Creatine','5 g, Optimum Nutrition'],['Magnesium glycinate','قبل از خواب، Thorne'],['Ashwagandha','قبل از خواب، Youtheory'],['Vitamin D','2 تا 3 بار در هفته، دوز مشخص نیست'],['Omega-3','2 تا 3 بار در هفته، دوز مشخص نیست']].forEach(function(p,i){state.supps['seed'+i]={id:'seed'+i,name:p[0],note:p[1],order:i,updated:Date.now()}});persistLocal('supps');lsSet('fuel1_seeded',1)}
 wire();renderAll();setSync('connecting');
